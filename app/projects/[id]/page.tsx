@@ -495,12 +495,17 @@ export default function ProjectDetailPage() {
     fetchProject(true);
   };
   // 🔁 引き継ぎ実行（自社⇄協力会社どちら向きもこの1本）
+  // 前任が協力会社の場合はサーバー側で「旧案件を完了（請求へ）＋続きの新案件を作成」する
   const doHandover = async () => {
     if (!handoverToId || savingHandover) return;
     const self = handoverToId === userId;
     const target = assignList.find((u) => u.id === handoverToId);
     const toName = self ? "自社" : (target?.companyName || target?.name || "");
-    if (!confirm(`この案件を「${toName}」に引き継ぎますか？\nこれまでの報告・写真・経費はそのまま残り、次の担当者にも見えます。\n（訪問日はリセットされます）`)) return;
+    const prevIsPartner = !!project?.assignedTo && project.assignedTo.id !== userId;
+    const msg = prevIsPartner
+      ? `この案件を「${toName}」に引き継ぎますか？\n\n・${project?.assignedTo?.companyName || project?.assignedTo?.name}側はこの時点で完了となり、いつも通り請求を上げてもらえます\n・続きの作業は新しい案件として作られます\n・引き継いだことは協力会社には表示されません`
+      : `この案件を「${toName}」に引き継ぎますか？\nこれまでの報告・写真・経費はそのまま残り、次の担当者にも見えます。\n（訪問日はリセットされます）`;
+    if (!confirm(msg)) return;
     setSavingHandover(true);
     const res = await fetch(`/api/projects/${id}/handover`, {
       method: "POST",
@@ -509,10 +514,15 @@ export default function ProjectDetailPage() {
     }).catch(() => null);
     setSavingHandover(false);
     if (res?.ok) {
+      const d = await res.json().catch(() => null);
       setHandoverOpen(false);
       setHandoverToId("");
       setHandoverNoteInput("");
-      fetchProject(true);
+      if (d?.newProjectId) {
+        router.push(`/projects/${d.newProjectId}`);
+      } else {
+        fetchProject(true);
+      }
     } else {
       const d = res ? await res.json().catch(() => null) : null;
       alert(d?.error || "引き継ぎに失敗しました");
@@ -1466,7 +1476,9 @@ export default function ProjectDetailPage() {
             {project.handoverNote && (
               <p className="text-sm text-indigo-100 mt-1.5 whitespace-pre-wrap">{project.handoverNote}</p>
             )}
-            <p className="text-xs text-indigo-400/80 mt-2">これまでの報告・写真はこのページの「完了報告」にそのまま残っています</p>
+            {project.inspections.length > 0 && (
+              <p className="text-xs text-indigo-400/80 mt-2">これまでの報告・写真はこのページの「完了報告」にそのまま残っています</p>
+            )}
           </div>
         )}
 
@@ -1513,7 +1525,11 @@ export default function ProjectDetailPage() {
                   </button>
                   <button onClick={() => setHandoverOpen(false)} className="text-xs text-gray-500 hover:text-gray-300">キャンセル</button>
                 </div>
-                <p className="text-xs text-gray-500">担当が切り替わって相手に通知が届き、訪問日はリセットされます。これまでの報告・写真・経費はそのまま次の担当者に見えます。</p>
+                <p className="text-xs text-gray-500">
+                  {project.assignedTo && project.assignedTo.id !== userId
+                    ? "協力会社側はこの時点で完了となり、いつも通り請求を上げてもらえます。続きの作業は新しい案件として作られます（引き継いだことは協力会社には表示されません）。"
+                    : "担当が切り替わって相手に通知が届き、訪問日はリセットされます。これまでの報告・写真・経費はそのまま次の担当者に見えます。"}
+                </p>
               </div>
             )}
           </div>

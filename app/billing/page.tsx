@@ -19,7 +19,7 @@ interface Project {
   billingMonth: string | null;
   inspections: { workDate: string }[];
   assignedTo: { id: string; name: string; companyName: string | null } | null;
-  subAssignees?: { id: string; amount: number | null }[];
+  subAssignees?: { id: string; name?: string; companyName?: string | null; amount: number | null }[];
   amountBreakdown?: { date: string; amount: number }[] | null;
 }
 
@@ -297,27 +297,35 @@ export default function BillingPage() {
       // 過去1年以内のみ表示
       if (getWorkDate(p) < oneYearAgo) return false;
       if (selectedMonth !== "all" && getMonthKey(p) !== selectedMonth) return false;
-      if (selectedPartner !== "all" && p.assignedTo?.id !== selectedPartner) return false;
+      if (selectedPartner !== "all" && p.assignedTo?.id !== selectedPartner && !(p.subAssignees ?? []).some((u) => u.id === selectedPartner)) return false;
       return true;
     });
   }, [myProjects, selectedMonth, selectedPartner, onlyDone]);
 
+  // 会社ごとにまとめる。応援費（引き継ぎで前任に残した支払い・共同担当の応援）はその会社の行として計上
   const grouped = useMemo(() => {
-    const map = new Map<string, { name: string; projects: Project[]; total: number }>();
-    filtered.forEach((p) => {
-      const key = p.assignedTo?.id || "unassigned";
-      const name = p.assignedTo?.companyName || p.assignedTo?.name || "未担当";
-      if (!map.has(key)) map.set(key, { name, projects: [], total: 0 });
+    const map = new Map<string, { name: string; items: { p: Project; amount: number; sub: boolean }[]; total: number }>();
+    const push = (key: string, name: string, p: Project, amount: number, sub: boolean) => {
+      if (!map.has(key)) map.set(key, { name, items: [], total: 0 });
       const entry = map.get(key)!;
-      entry.projects.push(p);
-      entry.total += p.amount || 0;
+      entry.items.push({ p, amount, sub });
+      entry.total += amount;
+    };
+    filtered.forEach((p) => {
+      push(p.assignedTo?.id || "unassigned", p.assignedTo?.companyName || p.assignedTo?.name || "未担当", p, p.amount || 0, false);
+      // 応援費の行は管理者ビューのみ（協力会社向けはサーバー側で金額が自分の応援費に置き換え済みのため重複する）
+      if (role === "ADMIN") {
+        for (const sa of p.subAssignees ?? []) {
+          if (sa.amount) push(sa.id, sa.companyName || sa.name || "協力会社", p, sa.amount, true);
+        }
+      }
     });
     // 各グループ内を完了日昇順で並べ替え
     map.forEach((entry) => {
-      entry.projects.sort((a, b) => getWorkDate(a).getTime() - getWorkDate(b).getTime());
+      entry.items.sort((a, b) => getWorkDate(a.p).getTime() - getWorkDate(b.p).getTime());
     });
     return Array.from(map.entries()).sort((a, b) => a[1].name.localeCompare(b[1].name));
-  }, [filtered]);
+  }, [filtered, role]);
 
   const grandTotal = grouped.reduce((sum, [, g]) => sum + g.total, 0);
 
@@ -329,6 +337,9 @@ export default function BillingPage() {
       const partner = p.assignedTo?.companyName || p.assignedTo?.name || "未担当";
       const dateStr = getWorkDate(p).toLocaleDateString("ja-JP");
       rows.push([partner, p.title, p.location, dateStr, p.status, String(p.amount || 0)]);
+      for (const sa of p.subAssignees ?? []) {
+        if (sa.amount) rows.push([`${sa.companyName || sa.name || "協力会社"}（応援/引継）`, p.title, p.location, dateStr, p.status, String(sa.amount)]);
+      }
     });
     const csv = rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
     const bom = "﻿";
@@ -583,7 +594,7 @@ export default function BillingPage() {
                       <p className="font-medium text-gray-100 text-sm flex-1 min-w-0 truncate">{group.name}</p>
                       <p className="text-sm font-bold text-blue-700 shrink-0">合計 ¥{group.total.toLocaleString()}</p>
                       {selectedMonth === UNCLOSED && showCloseBar && (() => {
-                        const ids = group.projects.filter((p) => !heldIds.has(p.id)).map((p) => p.id);
+                        const ids = Array.from(new Set(group.items.map((it) => it.p.id))).filter((pid) => !heldIds.has(pid));
                         return (
                           <button
                             onClick={() => closeMonth(closeTargetMonth, ids, { stay: true, label: group.name })}
@@ -601,12 +612,12 @@ export default function BillingPage() {
                   </>
                 )}
                 <div className="divide-y divide-gray-700">
-                  {group.projects.map((p) => {
+                  {group.items.map(({ p, amount, sub }) => {
                     const dateStr = getWorkDate(p).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" });
                     const isUnclosedView = selectedMonth === UNCLOSED;
                     const willClose = role === "ADMIN" && isUnclosedView && !heldIds.has(p.id);
                     return (
-                      <div key={p.id} className="px-3 py-2 flex items-center gap-2">
+                      <div key={`${p.id}${sub ? "-sub" : ""}`} className="px-3 py-2 flex items-center gap-2">
                         {/* 未締め表示（管理者）：締める対象のチェック */}
                         {role === "ADMIN" && isUnclosedView && (
                           <input
@@ -629,13 +640,16 @@ export default function BillingPage() {
                           <div className="flex-1 min-w-0">
                             <p className="text-xs font-medium text-gray-100 truncate">{p.title}</p>
                             {p.workType && <p className="text-xs text-gray-400 truncate">⚪︎ {p.workType}</p>}
-                            {Array.isArray(p.amountBreakdown) && p.amountBreakdown.length > 0 && (
+                            {!sub && Array.isArray(p.amountBreakdown) && p.amountBreakdown.length > 0 && (
                               <p className="text-[11px] text-amber-300/90 truncate">
                                 {p.amountBreakdown.map((r) => `${r.date ? new Date(r.date + "T00:00:00").toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" }) : "日付未定"} ¥${(r.amount || 0).toLocaleString()}`).join(" ／ ")}
                               </p>
                             )}
                           </div>
-                          <p className="text-xs font-bold text-gray-100 shrink-0">¥{(p.amount || 0).toLocaleString()}</p>
+                          {sub && (
+                            <span className="text-[10px] text-indigo-300 border border-indigo-700 rounded px-1 py-0.5 shrink-0">応援/引継</span>
+                          )}
+                          <p className="text-xs font-bold text-gray-100 shrink-0">¥{amount.toLocaleString()}</p>
                         </Link>
                       </div>
                     );

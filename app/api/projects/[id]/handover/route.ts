@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 import { sendPushToUsers } from "@/lib/push";
 import { syncProjectToGoogle } from "@/lib/googleCalendar";
 
@@ -22,7 +23,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const project = await prisma.project.findUnique({
     where: { id },
-    select: { title: true, assignedToId: true, assignedTo: { select: { name: true, companyName: true } } },
+    select: { title: true, assignedToId: true, amount: true, assignedTo: { select: { name: true, companyName: true, role: true } } },
   });
   if (!project) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if (project.assignedToId === toId) return NextResponse.json({ error: "すでにその担当者の案件です" }, { status: 400 });
@@ -32,6 +33,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const fromName = project.assignedTo ? (project.assignedTo.companyName || project.assignedTo.name) : "未割り当て";
   const toName = to.companyName || to.name;
+
+  // 前任が協力会社なら、その作業分の支払い（案件の金額）を「応援費」としてこの案件に残す
+  // → 前任の完了済一覧・月締め・支払い集計にそのまま乗り、請求漏れを防ぐ
+  //   案件自体の金額はリセットし、次の担当者の分として改めて設定する
+  let keepAmount = false;
+  if (project.assignedToId && project.assignedTo?.role === "PARTNER") {
+    await prisma.projectSubAssignee.upsert({
+      where: { projectId_userId: { projectId: id, userId: project.assignedToId } },
+      update: { amount: project.amount ?? null },
+      create: { projectId: id, userId: project.assignedToId, amount: project.amount ?? null },
+    });
+    keepAmount = true;
+  }
 
   await prisma.project.update({
     where: { id },
@@ -45,6 +59,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       handoverAt: new Date(),
       handoverFromName: fromName,
       notifyPartnerAt: new Date(),
+      ...(keepAmount ? { amount: null, amountBreakdown: Prisma.DbNull } : {}),
     },
   });
 

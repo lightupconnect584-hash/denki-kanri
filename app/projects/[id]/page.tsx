@@ -132,6 +132,10 @@ interface Project {
   quotes: Quote[];
   comments: Comment[];
   activityLogs: ActivityLog[];
+  handoverNote: string | null;
+  handoverAt: string | null;
+  handoverFromName: string | null;
+  expenses: { id: string; label: string; amount: number; createdAt: string; userId: string; user: { id: string; name: string } }[];
 }
 
 export default function ProjectDetailPage() {
@@ -157,6 +161,15 @@ export default function ProjectDetailPage() {
   const [holdPanelOpen, setHoldPanelOpen] = useState(false);
   const [holdCustom, setHoldCustom] = useState("");
   const [savingHold, setSavingHold] = useState(false);
+  // 🔁 引き継ぎ（管理者のみ・情報/報告/経費ごと次の担当者へ回す）
+  const [handoverOpen, setHandoverOpen] = useState(false);
+  const [handoverToId, setHandoverToId] = useState("");
+  const [handoverNoteInput, setHandoverNoteInput] = useState("");
+  const [savingHandover, setSavingHandover] = useState(false);
+  // 💰 経費記録
+  const [expLabel, setExpLabel] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [savingExp, setSavingExp] = useState(false);
   const [memoInput, setMemoInput] = useState("");
   // PC右カラムの管理者情報カード（管理ページ相当のクイック編集）
   const [adm, setAdm] = useState({ sekisuiNumber: "", managerName: "", afterManagerName: "", salesAmount: "", materialCost: "" });
@@ -481,6 +494,56 @@ export default function ProjectDetailPage() {
     setAssigning(false);
     fetchProject(true);
   };
+  // 🔁 引き継ぎ実行（自社⇄協力会社どちら向きもこの1本）
+  const doHandover = async () => {
+    if (!handoverToId || savingHandover) return;
+    const self = handoverToId === userId;
+    const target = assignList.find((u) => u.id === handoverToId);
+    const toName = self ? "自社" : (target?.companyName || target?.name || "");
+    if (!confirm(`この案件を「${toName}」に引き継ぎますか？\nこれまでの報告・写真・経費はそのまま残り、次の担当者にも見えます。\n（訪問日はリセットされます）`)) return;
+    setSavingHandover(true);
+    const res = await fetch(`/api/projects/${id}/handover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ toId: handoverToId, note: handoverNoteInput.trim() }),
+    }).catch(() => null);
+    setSavingHandover(false);
+    if (res?.ok) {
+      setHandoverOpen(false);
+      setHandoverToId("");
+      setHandoverNoteInput("");
+      fetchProject(true);
+    } else {
+      const d = res ? await res.json().catch(() => null) : null;
+      alert(d?.error || "引き継ぎに失敗しました");
+    }
+  };
+
+  // 💰 経費の追加・削除
+  const addExpense = async () => {
+    if (!expLabel.trim() || !expAmount.trim() || savingExp) return;
+    setSavingExp(true);
+    const res = await fetch(`/api/projects/${id}/expenses`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: expLabel.trim(), amount: expAmount }),
+    }).catch(() => null);
+    setSavingExp(false);
+    if (res?.ok) {
+      setExpLabel("");
+      setExpAmount("");
+      fetchProject(true);
+    } else {
+      const d = res ? await res.json().catch(() => null) : null;
+      alert(d?.error || "経費の追加に失敗しました");
+    }
+  };
+  const deleteExpense = async (expenseId: string) => {
+    if (!confirm("この経費記録を削除しますか？")) return;
+    await fetch(`/api/projects/${id}/expenses?expenseId=${expenseId}`, { method: "DELETE" }).catch(() => {});
+    fetchProject(true);
+  };
+
   const [admIntakeAt, setAdmIntakeAt] = useState<string | null>(null); // 受付ボックスに届いた日時
   useEffect(() => {
     if (role !== "ADMIN" || !id) return;
@@ -1389,6 +1452,72 @@ export default function ProjectDetailPage() {
             )}
           </div>
         ) : null}
+
+        {/* 🔁 引き継ぎ案件の申し送り（次の担当者と管理者に表示） */}
+        {project.handoverAt && !["CONFIRMED", "COMPLETED", "REJECTED"].includes(project.status) && (role === "ADMIN" || isAssigned) && (
+          <div className="mb-4 bg-indigo-950/50 border-2 border-indigo-600 rounded-xl p-4">
+            <p className="text-sm font-bold text-indigo-300">
+              🔁 引き継ぎ案件
+              <span className="ml-2 text-xs font-medium text-indigo-400">
+                {new Date(project.handoverAt).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })}引き継ぎ
+                {role === "ADMIN" && project.handoverFromName ? `（前任: ${project.handoverFromName}）` : ""}
+              </span>
+            </p>
+            {project.handoverNote && (
+              <p className="text-sm text-indigo-100 mt-1.5 whitespace-pre-wrap">{project.handoverNote}</p>
+            )}
+            <p className="text-xs text-indigo-400/80 mt-2">これまでの報告・写真はこのページの「完了報告」にそのまま残っています</p>
+          </div>
+        )}
+
+        {/* 🔁 引き継ぎ操作（管理者のみ・進行中の案件） */}
+        {role === "ADMIN" && !["CONFIRMED", "COMPLETED", "REJECTED"].includes(project.status) && !project.onHold && (
+          <div className="mb-4">
+            {!handoverOpen ? (
+              <button
+                onClick={() => setHandoverOpen(true)}
+                className="w-full text-left text-xs text-gray-400 border border-gray-700 rounded-lg px-3 py-2 hover:border-indigo-500 hover:text-indigo-300 transition"
+              >
+                🔁 別の担当者に回すときは → この案件を引き継ぐ（報告・写真・経費ごと）
+              </button>
+            ) : (
+              <div className="bg-gray-800 border border-indigo-700 rounded-xl p-4 space-y-2.5">
+                <p className="text-xs font-bold text-indigo-300">🔁 引き継ぎ先と申し送りを入力してください</p>
+                <select
+                  value={handoverToId}
+                  onChange={(e) => setHandoverToId(e.target.value)}
+                  className="w-full border border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-100 bg-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">引き継ぎ先を選択…</option>
+                  {userId && project.assignedTo?.id !== userId && (
+                    <option value={userId}>自社で対応（{myName}）</option>
+                  )}
+                  {assignList.filter((u) => u.id !== project.assignedTo?.id).map((u) => (
+                    <option key={u.id} value={u.id}>{u.companyName || u.name}</option>
+                  ))}
+                </select>
+                <textarea
+                  value={handoverNoteInput}
+                  onChange={(e) => setHandoverNoteInput(e.target.value)}
+                  rows={3}
+                  placeholder={"申し送りメモ（任意）\n例: 現地調査済み。既設配管は隠蔽、次回は機器交換をお願いします"}
+                  className="w-full border border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-100 bg-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={doHandover}
+                    disabled={savingHandover || !handoverToId}
+                    className="bg-indigo-600 text-white text-sm font-bold rounded-lg px-4 py-2 hover:bg-indigo-700 disabled:opacity-40 transition"
+                  >
+                    {savingHandover ? "…" : "🔁 引き継ぐ"}
+                  </button>
+                  <button onClick={() => setHandoverOpen(false)} className="text-xs text-gray-500 hover:text-gray-300">キャンセル</button>
+                </div>
+                <p className="text-xs text-gray-500">担当が切り替わって相手に通知が届き、訪問日はリセットされます。これまでの報告・写真・経費はそのまま次の担当者に見えます。</p>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ▶ 次にやること（協力会社向け・ステータス連動で次の1手だけ提示） */}
         {role === "PARTNER" && isAssigned && !project.onHold && (() => {
@@ -2612,6 +2741,65 @@ export default function ProjectDetailPage() {
             </div>
           </div>
         )}
+        {/* 💰 経費記録（部品代など）。管理者=全件＋合計 / 協力会社=自分の記録のみ */}
+        {(role === "ADMIN" || isAssigned) && (
+          <div className="bg-gray-800 rounded-xl border border-gray-700 p-4 mb-4">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-bold text-gray-100">💰 経費記録</p>
+              {(project.expenses ?? []).length > 0 && (
+                <p className="text-sm font-bold text-emerald-300">
+                  合計 ¥{(project.expenses ?? []).reduce((s, e) => s + e.amount, 0).toLocaleString()}
+                </p>
+              )}
+            </div>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              {role === "ADMIN" ? "部品代などを都度記録。引き継いでも残ります" : "立て替えた部品代などを記録してください（自分の記録のみ表示）"}
+            </p>
+            {(project.expenses ?? []).length > 0 && (
+              <div className="mt-2.5 divide-y divide-gray-700/60">
+                {(project.expenses ?? []).map((e) => (
+                  <div key={e.id} className="flex items-center gap-2 py-1.5">
+                    <span className="text-sm text-gray-200 truncate flex-1 min-w-0">{e.label}</span>
+                    <span className="text-sm text-gray-100 font-medium shrink-0">¥{e.amount.toLocaleString()}</span>
+                    <span className="text-[10px] text-gray-500 shrink-0">
+                      {new Date(e.createdAt).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })}
+                      {role === "ADMIN" ? `・${e.user.name}` : ""}
+                    </span>
+                    {(role === "ADMIN" || e.userId === userId) && (
+                      <button onClick={() => deleteExpense(e.id)} title="削除"
+                        className="text-gray-600 hover:text-red-400 text-xs shrink-0 px-1">🗑</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2 mt-2.5">
+              <input
+                type="text"
+                value={expLabel}
+                onChange={(e) => setExpLabel(e.target.value)}
+                placeholder="内容（例: エアコン部材）"
+                className="flex-1 min-w-0 border border-gray-600 rounded-lg px-2.5 py-1.5 text-sm text-gray-100 bg-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={expAmount}
+                onChange={(e) => setExpAmount(e.target.value)}
+                placeholder="金額"
+                className="w-24 border border-gray-600 rounded-lg px-2.5 py-1.5 text-sm text-gray-100 bg-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <button
+                onClick={addExpense}
+                disabled={savingExp || !expLabel.trim() || !expAmount.trim()}
+                className="bg-emerald-700 text-white text-sm rounded-lg px-3 py-1.5 hover:bg-emerald-600 disabled:opacity-40 transition shrink-0"
+              >
+                {savingExp ? "…" : "追加"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 急ぎの電話（チャット上） */}
         {role === "PARTNER" && project.createdBy.phone && (
           <div className="mt-4 flex items-center justify-between bg-gray-800 border border-gray-700 rounded-xl px-4 py-3">
@@ -2843,6 +3031,7 @@ export default function ProjectDetailPage() {
                     CONTACT_ATTEMPT: "連絡記録",
                     HOLD: "保留",
                     HOLD_RELEASED: "保留解除",
+                    HANDOVER: "引き継ぎ",
                   };
                   return (
                     <div key={log.id} className="px-4 py-3 flex items-start gap-3">

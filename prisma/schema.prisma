@@ -57,6 +57,7 @@ model User {
   invoices         Invoice[]
   monthlyInvoices  MonthlyInvoice[] @relation("PartnerMonthlyInvoices")
   googleEvents     GoogleEvent[]
+  expenses         ProjectExpense[]
 }
 
 model LoginLog {
@@ -116,6 +117,9 @@ model Project {
   managerName      String?   // 管理担当者名（依頼元）。協力会社には非公開
   afterManagerName String?   // アフター担当者名（依頼元）。協力会社には非公開
   billingMonth     String?   // 請求月の上書き（YYYY-MM）。未設定なら作業月を使用
+  handoverNote     String?   // 引き継ぎの申し送りメモ（次の担当者に表示）
+  handoverAt       DateTime? // 引き継ぎ日時
+  handoverFromName String?   // 引き継ぎ元の表示名
   visitDate        DateTime?
   visitTime        String?
   status           String    @default("PENDING")
@@ -143,6 +147,20 @@ model Project {
   invoices      Invoice[]
   comments      Comment[]
   activityLogs  ActivityLog[]
+  expenses      ProjectExpense[]
+}
+
+// 案件の経費記録（部品代など）。引き継ぎ時も次の人・管理者が金額を把握できる
+// 協力会社は自分が記録した分のみ閲覧可。管理者は全件＋合計
+model ProjectExpense {
+  id        String   @id @default(cuid())
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId String
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  label     String   // 内容（例: エアコン部材）
+  amount    Int      // 金額（税別）
+  createdAt DateTime @default(now())
 }
 
 model ProjectPhoto {

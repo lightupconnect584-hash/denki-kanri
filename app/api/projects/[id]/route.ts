@@ -57,6 +57,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         orderBy: { createdAt: "desc" },
         take: 20,
       },
+      expenses: {
+        include: { user: { select: { id: true, name: true } } },
+        orderBy: { createdAt: "asc" },
+      },
     },
   });
 
@@ -100,10 +104,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const amountBreakdown = isMain ? rest.amountBreakdown : null;
     // 主担当以外には金額変更履歴（主担当の金額が分かる）を見せない
     const activityLogs = isMain ? rest.activityLogs : rest.activityLogs.filter((l) => l.action !== "AMOUNT_CHANGED");
+    // 経費は自分が記録した分のみ（他者の金額は見せない）
+    const expenses = rest.expenses.filter((e) => e.userId === userId);
     // 取引先IDの生値も渡さない
     const { clientId: _cid, ...clean } = rest;
     void _cid;
-    return NextResponse.json({ ...clean, amount, amountBreakdown, subAssignees, activityLogs });
+    return NextResponse.json({ ...clean, amount, amountBreakdown, subAssignees, activityLogs, expenses });
   }
   // 管理者には協力会社メモを見せない（各自専用）
   const { partnerMemo: _pm, ...adminView } = flat as typeof flat & { partnerMemo: string | null };
@@ -122,6 +128,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   await deleteProjectFromGoogle(id).catch(() => {});
   await prisma.activityLog.deleteMany({ where: { projectId: id } });
+  await prisma.projectExpense.deleteMany({ where: { projectId: id } });
   await prisma.comment.deleteMany({ where: { projectId: id } });
   await prisma.photo.deleteMany({ where: { inspection: { projectId: id } } });
   await prisma.inspection.deleteMany({ where: { projectId: id } });

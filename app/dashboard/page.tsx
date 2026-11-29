@@ -34,6 +34,7 @@ interface Project {
   notifyAdminAt: string | null;
   notifyPartnerAt: string | null;
   assignedTo: { id: string; name: string; companyName: string | null; color: string | null; phone: string | null } | null;
+  subAssignees?: { id: string; name: string; companyName: string | null }[];
   inspections: { id: string; workDate: string }[];
   quotes: { id: string; status: string }[];
   comments: { createdAt: string }[];
@@ -391,7 +392,7 @@ export default function DashboardPage() {
   const matchesPartner = (p: Project) =>
     partnerFilter === "all" ? true
     : partnerFilter === "self" ? (!!myId && p.assignedTo?.id === myId)
-    : p.assignedTo?.id === partnerFilter;
+    : p.assignedTo?.id === partnerFilter || (p.subAssignees ?? []).some((u) => u.id === partnerFilter);
   const partnerFiltered = partnerFilter === "all" ? activeProjects : activeProjects.filter(matchesPartner);
   const searchedActive = searchQ ? partnerFiltered.filter(matchesSearch) : partnerFiltered;
   // 検索時は過去分（完了済み・保留中・却下など進行中以外）もヒットさせる（新しい順）

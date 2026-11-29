@@ -103,13 +103,15 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     // 金額の内訳（作業日別）も主担当のみ
     const amountBreakdown = isMain ? rest.amountBreakdown : null;
     // 主担当以外には金額変更履歴（主担当の金額が分かる）を見せない
-    const activityLogs = isMain ? rest.activityLogs : rest.activityLogs.filter((l) => l.action !== "AMOUNT_CHANGED");
+    // 引き継ぎ履歴（前任の会社名が入る）は協力会社には一切見せない
+    const activityLogs = rest.activityLogs.filter((l) => l.action !== "HANDOVER" && (isMain || l.action !== "AMOUNT_CHANGED"));
     // 経費は自分が記録した分のみ（他者の金額は見せない）
     const expenses = rest.expenses.filter((e) => e.userId === userId);
     // 取引先IDの生値も渡さない
     const { clientId: _cid, ...clean } = rest;
     void _cid;
-    return NextResponse.json({ ...clean, amount, amountBreakdown, subAssignees, activityLogs, expenses });
+    // 前任の会社名は協力会社には渡さない。申し送りメモは次の主担当にのみ
+    return NextResponse.json({ ...clean, amount, amountBreakdown, subAssignees, activityLogs, expenses, handoverFromName: null, handoverNote: isMain ? clean.handoverNote : null });
   }
   // 管理者には協力会社メモを見せない（各自専用）
   const { partnerMemo: _pm, ...adminView } = flat as typeof flat & { partnerMemo: string | null };

@@ -52,7 +52,8 @@ export async function GET() {
       const { clientId: _cid, ...clean } = rest;
       void _cid;
       const assignedTo = clean.assignedTo ? { ...clean.assignedTo, phone: null } : clean.assignedTo;
-      return { ...clean, assignedTo, amount, amountBreakdown, subAssignees };
+      // 前任の会社名は協力会社には渡さない。申し送りメモは次の主担当にのみ
+      return { ...clean, assignedTo, amount, amountBreakdown, subAssignees, handoverFromName: null, handoverNote: isMain ? clean.handoverNote : null };
     });
     return NextResponse.json(sanitized);
   }

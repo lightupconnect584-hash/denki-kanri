@@ -131,6 +131,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   await prisma.inspection.update({ where: { id: inspectionId }, data });
 
+  // 報告の「結果」が変わったら、報告フェーズ中の案件はステータスも追従させる
+  // （問題なし→修理が必要 に修正されたのに報告済のまま止まる問題の対策。完了済などに進んだ案件は触らない）
+  if (body.result !== undefined && String(body.result) !== inspection.result) {
+    const proj = await prisma.project.findUnique({ where: { id }, select: { status: true } });
+    if (proj && ["INSPECTED", "QUOTE_REQUESTED"].includes(proj.status)) {
+      const inspector = await prisma.user.findUnique({ where: { id: inspection.inspectorId }, select: { role: true } });
+      const newStatus = String(body.result) === "REPAIR_NEEDED" && inspector?.role === "PARTNER" ? "QUOTE_REQUESTED" : "INSPECTED";
+      if (newStatus !== proj.status) {
+        await prisma.project.update({ where: { id }, data: { status: newStatus, notifyAdminAt: new Date() } });
+      }
+    }
+  }
+
   await prisma.activityLog.create({
     data: { projectId: id, userId, action: "INSPECTION_EDIT", detail: "完了報告を修正しました" },
   });

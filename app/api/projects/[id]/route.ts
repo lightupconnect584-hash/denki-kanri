@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { syncSalesEntryForProject, currentMonthKey } from "@/lib/salesSync";
+import { syncSalesEntryForProject, currentMonthKey, guessCategory } from "@/lib/salesSync";
 import { stripPostal } from "@/lib/stripPostal";
 import { sendPushToUsers } from "@/lib/push";
 import { syncProjectToGoogle, deleteProjectFromGoogle } from "@/lib/googleCalendar";
@@ -416,6 +416,22 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       { id: project.id, title: project.title, location: project.location, amount: project.amount, assignedToId: project.assignedToId, salesAmount: project.salesAmount, materialCost: project.materialCost, region: project.region, clientId: project.clientId },
       ym || currentMonthKey()
     );
+  }
+
+  // 取引先・エリアを後から直したら、計上済みの売上集計の行（取引先・カテゴリ）も追従させる
+  if (role === "ADMIN" && (body.clientId !== undefined || body.region !== undefined)) {
+    const entry = await prisma.salesEntry.findUnique({ where: { projectId: id }, select: { id: true } });
+    if (entry) {
+      let clientName: string | null = null;
+      if (project.clientId) {
+        const c = await prisma.client.findUnique({ where: { id: project.clientId }, select: { name: true } });
+        clientName = c?.name ?? null;
+      }
+      await prisma.salesEntry.update({
+        where: { id: entry.id },
+        data: { clientId: project.clientId ?? null, category: guessCategory(project.location, project.region, clientName) },
+      }).catch(() => {});
+    }
   }
 
   // 金額変更ログ
